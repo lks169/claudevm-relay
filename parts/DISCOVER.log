@@ -1,0 +1,4 @@
+== 使用显式 urls.txt ==
+== rootfs.vhdx.zst <- https://downloads.claude.ai/vms/linux/x64/369dcc93de0d79c69b486e0950ce5949f1a9076a/rootfs.vhdx.zst
+== initrd.zst <- https://downloads.claude.ai/vms/linux/x64/369dcc93de0d79c69b486e0950ce5949f1a9076a/initrd.zst
+==  <- 

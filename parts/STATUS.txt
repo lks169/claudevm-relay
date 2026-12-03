@@ -1,0 +1,10 @@
+finished 2026-12-03T03:50:43Z
+RESULT=OK
+--- MANIFEST ---
+e60949f3482f49bada37ef277368ff3450824f5f9fb3fee7311d9ccdd6ae8804  rootfs.vhdx.zst
+9980e2f83401f300a9b53fde0ea4f78e4184100564946278daa00363bf8fcaff  initrd.zst
+--- DISCOVER tail ---
+== 使用显式 urls.txt ==
+== rootfs.vhdx.zst <- https://downloads.claude.ai/vms/linux/x64/369dcc93de0d79c69b486e0950ce5949f1a9076a/rootfs.vhdx.zst
+== initrd.zst <- https://downloads.claude.ai/vms/linux/x64/369dcc93de0d79c69b486e0950ce5949f1a9076a/initrd.zst
+==  <- 

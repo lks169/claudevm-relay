@@ -1,0 +1,101 @@
+name: claudevm-relay
+on:
+  push:
+    paths: ['urls.txt', 'discover.sh']
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: relay
+
+      - name: 报告启动
+        run: |
+          git config user.name relay-bot
+          git config user.email relay-bot@users.noreply.github.com
+          mkdir -p parts
+          echo "started $(date -u +%FT%TZ)" > parts/STATUS.txt
+          git add parts
+          git commit -qm "status: started" && git push origin relay || echo "(启动报告推送失败，不影响继续)"
+
+      - name: 解析下载清单
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          if [ -s urls.txt ]; then
+            cp urls.txt resolved_urls.txt
+            echo "== 使用显式 urls.txt ==" > parts/DISCOVER.log
+          else
+            bash discover.sh 2>&1 | tee parts/DISCOVER.log
+          fi
+          echo "resolved $(wc -l < resolved_urls.txt) urls"
+          [ -s resolved_urls.txt ]
+
+      - name: 下载并切块
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          # 先清掉上一轮的切块与清单，保证 parts/ 只含本轮产物（避免混入旧 bundle 的块）
+          rm -f parts/*.part parts/MANIFEST.sha256
+          : > parts/MANIFEST.sha256
+          while IFS= read -r url; do
+            f=$(basename "${url%%\?*}")
+            echo "== $f <- $url" | tee -a parts/DISCOVER.log
+            curl -fL --retry 5 --retry-delay 3 --connect-timeout 20 -o "$f" "$url"
+            sha256sum "$f" | tee -a parts/MANIFEST.sha256
+            split -b 95M -d -a 3 --additional-suffix=".part" "$f" "parts/${f}."
+            rm -f "$f"
+          done < resolved_urls.txt
+          [ -s parts/MANIFEST.sha256 ]
+
+      - name: 汇报结果
+        if: always()
+        run: |
+          git config user.name relay-bot
+          git config user.email relay-bot@users.noreply.github.com
+          {
+            echo "finished $(date -u +%FT%TZ)"
+            if [ -s parts/MANIFEST.sha256 ]; then echo "RESULT=OK"; else echo "RESULT=FAIL"; fi
+            echo "--- MANIFEST ---"; cat parts/MANIFEST.sha256 2>/dev/null
+            echo "--- DISCOVER tail ---"; tail -60 parts/DISCOVER.log 2>/dev/null
+          } > parts/STATUS.txt
+          git add -A parts resolved_urls.txt 2>/dev/null || true
+          git commit -qm "relay: $( [ -s parts/MANIFEST.sha256 ] && echo OK || echo FAIL )" || echo "(无变化)"
+          git push origin relay || echo "(结果推送失败)"
+
+      - name: Gitee 快线（国内高速拉取；仓库容量不足会失败，走 release 兜底）
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          [ -z "${GITEE_TOKEN}" ] && { echo "GITEE=SKIP (未配 GITEE_TOKEN)"; exit 0; }
+          git config user.name relay-bot
+          git config user.email relay-bot@users.noreply.github.com
+          git checkout -qf --orphan gitee-pull
+          git rm -rqf --cached . >/dev/null 2>&1 || true
+          git add -A parts
+          git commit -qm "gitee-pull: current parts only"
+          git push -qf "https://oauth2:${GITEE_TOKEN}@gitee.com/li-kunsheng/claudevm-relay.git" HEAD:gitee-pull \
+            && echo "GITEE=OK" || echo "GITEE=FAIL (容量或网络)，走 release 兜底"
+          git checkout -qf relay
+
+      - name: GitHub release assets（gh-proxy 兜底快线）
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          [ ! -s parts/MANIFEST.sha256 ] && { echo "RELEASE=SKIP (no parts)"; exit 0; }
+          TAG="vm-parts-$(date -u +%Y%m%d-%H%M)"
+          gh release create "$TAG" --repo "${{ github.repository }}" --latest=false \
+            --notes "relay parts, sha256 in parts/MANIFEST.sha256" \
+            || gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null
+          gh release upload "$TAG" parts/*.part --repo "${{ github.repository }}" --clobber
+          echo "RELEASE_TAG=$TAG"
+          echo "release_tag=$TAG" >> parts/STATUS.txt
+          git add parts/STATUS.txt
+          git commit -qm "relay: release tag $TAG" || true
+          git push origin relay || true
